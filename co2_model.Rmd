@@ -1,0 +1,362 @@
+---
+title: "CO2 Emission, How does a car's features affect its CO2 emissions?"
+date: "25th of November 2025"
+output: github_document
+
+---
+
+# Load Environment
+
+### load the relevant library packages
+
+```{r}
+library(tidyverse)
+library(tidyr)
+library(dplyr)
+library(ggplot2)
+library(tibble)
+library(stats)
+library(corrplot)
+library(broom)
+library(lmtest)
+library(janitor)
+library(car)
+options(scipen = 999)
+```
+
+### Import Dataset
+```{r}
+#getwd()
+#setwd()
+
+master_data <- read.csv('CO2 Emissions_Canada .csv', sep = ",")
+
+data_description <- read.csv('Data Description .csv')
+  
+co2_data <- master_data
+```
+
+### Dataset overiew
+```{r}
+str(co2_data)
+head(co2_data)
+class(co2_data)
+```
+
+### Rename columns
+```{r}
+co2_data <- co2_data %>% 
+  rename(make = Make,
+         model = Model, 
+         vehicle_class = Vehicle.Class,
+         engine_size_l = Engine.Size.L.,
+         cylinders = Cylinders,
+         transmission = Transmission,
+         fuel_type = Fuel.Type,
+         fuel_consumption_city_l_100_km = Fuel.Consumption.City..L.100.km.,
+         fuel_consumption_hwy_l_100_km = Fuel.Consumption.Hwy..L.100.km.,
+         fuel_consumption_comb_l_100_km = Fuel.Consumption.Comb..L.100.km., 
+         fuel_consumption_comb_mpg = Fuel.Consumption.Comb..mpg., 
+         co2_emissions_g_km = CO2.Emissions.g.km.)
+```
+
+
+# Data Cleaning 
+
+```{r}
+#Removing any hidden/ extra space
+co2_data<- clean_names(co2_data) 
+
+#Checking any missing values
+colSums(is.na(co2_data)) #no NAs in all columns
+  
+#Duplication checking
+sum(duplicated(co2_data)) # 1103 duplication
+co2_data <- co2_data[!duplicated(co2_data), ]
+
+#Check for any negative values
+co2_data[co2_data$engine_size_l <= 0, ]                     #no zeros/ negative values
+co2_data[co2_data$cylinders <= 0, ]                         #no zeros/ negative values
+co2_data[co2_data$fuel_consumption_city_l_100_km <= 0, ]    #no zeros/ negative values
+co2_data[co2_data$fuel_consumption_comb_l_100_km <= 0, ]    #no zeros/ negative values
+co2_data[co2_data$fuel_consumption_comb_mpg <= 0, ]         #no zeros/ negative values
+co2_data[co2_data$co2_emissions_g_km <= 0, ]                #no zeros/ negative values
+
+
+```
+
+
+
+# Understanding dataset
+```{r}
+summary(co2_data)
+str(co2_data)
+
+length(unique(co2_data$make))                  # 42 unique values won't be included in lm
+length(unique(co2_data$model))                 # 2052 unique values won't be included in lm
+length(unique(co2_data$vehicle_class))         # 16 unique values is included in lm
+length(unique(co2_data$transmission))          # 27 unique values won't be included in lm
+length(unique(co2_data$fuel_type))             # 5 unique values is included in lm
+```
+Dependent variable: co2_emission_g_km
+
+Numeric variables:
+1) engine_size_l; 2) cylinders; 3) fuel_consumption_city_l_100_km; 4) fuel_consumption_hwy_l_100_km; 5) fuel_consumption_comb_l_100_km; 6) fuel_consumption_comb_mpg
+
+Categorical variables:
+1) make - 42; 2) model - 2053; 3) vehicle_class - 16; 4) transmission - 27; 5) fuel_type - 5
+
+## Correlation between different numerical variables
+```{r}
+co2_data_numeric <- co2_data %>%
+  select(where(is.numeric))
+
+corrplot(cor(co2_data_numeric), method = "circle", cl.pos = "r", tl.cex = 0.8) 
+
+```
+
+```{r}
+pairs(co2_data[ ,c('engine_size_l', 'cylinders', 'fuel_consumption_comb_l_100_km', 'co2_emissions_g_km')],
+      cex.labels = 0.8)
+```
+Observation:
+1) The correlation between all numerical variables is high
+2) The fuel_consumption_comb_l_100_km variable is a combination between fuel_consumption_city_l_100_km and fuel_consumption_hwy_l_100_km, therefore, only fuel_consumption_comb_l_100_km will be used in our regression models, because of multicollinearity 
+
+## Visualise differences in CO2 emissions by selected categorical variables
+```{r}
+# Check which levels have low number of observations
+table(co2_data$vehicle_class)   # VAN - CARGO - 22
+table(co2_data$fuel_type)       # N (Natural gas) - 1
+
+# Visualise the differences in co2_emission by selected categorical variables
+par(mfrow = c(1, 2))
+boxplot(co2_emissions_g_km ~ vehicle_class, 
+        data = co2_data, 
+        main = "CO2 vs Vehicle Class")  # Significant difference
+boxplot(co2_emissions_g_km ~ fuel_type, 
+        data = co2_data, 
+        main = "CO2 vs Fuel Type")      # Significant difference
+```
+
+
+
+# Multiple Linear Regression Models
+
+## Numerical Variables
+
+### Model
+```{r}
+model_num <- lm(co2_emissions_g_km ~ engine_size_l + fuel_consumption_comb_l_100_km , data = co2_data)
+
+summary(model_num)
+
+plot(model_num)
+
+vif(model_num)
+
+```
+Interpretation:
+The adjusted R-squared means that the model explains 87.29% of the variation in CO₂ emissions. As for our residuals, which are the differences between predicted and actual CO₂ emissions, 50% of predictions are off by around –6.1 to +11.2 g/km. The model underestimated the most by –120.3 g/km and overestimated by around 66.9 g/km.
+If our predictors are all 0 (which cannot happen), the model would predict 61.89 g/km (our intercept). An increase of engine size by 1 liter increases CO₂ emissions by around 13.65 g/km, and for each extra 1 L/100 km of fuel consumption, CO₂ emissions increase by about 13.26 g/km.
+
+
+### Residuals diagnostics numerical
+```{r}
+#Shapiro Test - Distribution of Residual Curve
+
+set.seed(123)
+resid_sample_num <- sample(model_num$residuals, 5000)
+shapiro.test(resid_sample_num) # The max observations for shapiro test is 5000. Our regression model is made from over 6000 observations
+
+ggplot(tibble(residuals = resid_sample_num), aes(x = residuals)) +
+  geom_histogram() +
+  labs(title = "Histogram of Sampled Residual", x = "Residuals", y = "Count")
+  
+# Interpretation: p-value is < 0.05. This means that the residual distribution is skewed (the dataset has some extremely low or high co2_emission_g_km). The visualisation of the residuals shows that the distribution is skewed to the left.
+```
+
+```{r}
+# Goldfeld-Quant Test - Heteroskedasticity/ Homoskedasticity
+
+gqtest(model_num)
+
+# Interpretation: GQ = 0.79 This means that the variance in the second group is about 79% smaller of the variance in the first group. The p-value is > 0.05. This means that the difference in variance is NOT unusual and tiny, meaning the two groups had the almost the same variance. Homoskedasticity is present.
+```
+
+```{r}
+# Durbin-Watson Test - Autocorrelation
+
+dwtest(model_num)
+
+resid_tibble_num <- tibble(fitted = fitted(model_num), 
+                       residual = residuals(model_num))
+
+ggplot(resid_tibble_num,
+       aes(x = fitted, y = residual)) +
+  geom_point()
+
+# Interpretation: p-value < 0.05. Autocorrelation does not exist.
+```
+
+## Categorical variables
+```{r}
+levels(factor(co2_data$fuel_type))      # Baseline fuel_type - Diesel
+levels(factor(co2_data$vehicle_class))  # Baseline vehicle_class - Compact
+
+model_cat <- lm(co2_emissions_g_km ~ fuel_type + vehicle_class, 
+                data = co2_data)
+
+summary(model_cat)
+
+plot(model_cat)
+hist(model_cat$residuals)
+
+vif(model_cat)
+
+```
+
+Interpretation:
+Baseline fuel_type - Diesel
+Baseline vehicle_class - Compact
+
+Intercept = 180.32. This is the expected co2_emissions_g_km for the baseline car (Diesel and is Compact).
+
+Residual standard error = 43.36. So the "typical" difference between the predicted value and the actual value is on average 43.36 g per km. 
+
+Adjusted R-squared is 0.46. So 46% of the differences in co2_emission_g_km can be explained by fuel_type and vehicle_class.
+
+**Fuel Type Coefficients**
+Among fuel_type, fuel_typeZ has the highest coefficient (58.51). This means that on average, compact cars with premium gasoline emits 58.31 g/km more co2 emissions than compact cars with diesel. Std error for fuel_typeZ is 3.78, meaning that if we were to re-ran the regression model with random sample, the coefficient would be between 54.72 and 62.3.
+
+t-value and p-value for all fuel_types (except for fuel_typeN) are above 2 and below 0.05. This means that the effects are real and unlikely due to random noise. 
+
+The coefficient for fuel_typeN (Natural Gas) is unreliable as the t-and-p-value are below 2 and above 0.05. This is unsurprising as there is only one observation in the dataset for fuel_typeN. 
+
+**Vehicle Class Coefficients**
+Among vehicle_class, VAN - PASSENGER has the highest coefficient (203.2). This means that on average, passanger vans with diesel emits 203.2 g/km more co2 emissions than compact cars with diesel. Std error for VAN - PASSENGER is 5.60, meaning that if we were to re-ran the regression model with random sample, the coefficient would be between 197.6 and 208.8.
+
+t-value and p-value for all vehicle class (except for STATION WAGON - SMALL and MINICOMPACT) are above 2 and below 0.05. This means that the effects are real and unlikely due to random noise.
+
+###We are not entirely sure whether the shapiro, gq and dw tests can be done on linear regression with categorical variables.###
+### Categorical residuals diagnostics 
+```{r}
+# Shapiro Test - Distribution of Residual Curve
+
+set.seed(123)
+resid_sample_cat <- sample(model_cat$residuals, 5000)
+shapiro.test(resid_sample_cat) # The max observations for shapiro test is 5000. Our regression model is made from over 6000 observations
+
+ggplot(tibble(residuals = resid_sample_cat), aes(x = residuals)) +
+  geom_histogram() +
+  labs(title = "Histogram of Sampled Residual - Categorical Residuals", x = "Residuals", y = "Count")
+  
+# Interpretation: p-value is < 0.05. This means that the residual distribution is skewed (the dataset has some extremely low or high co2_emission_g_km). The visualisation of the residuals shows that the distribution is skewed to the right.
+```
+
+```{r}
+# Goldfeld-Quant Test - Heteroskedasticity/ Homoskedasticity
+
+gqtest(model_cat)
+
+# Interpretation: GQ = 1.05 This means that the variance in the second group is slightly higher than the first group. The p-value is > 0.05. This means that the difference in variance is NOT unusual and tiny, meaning the two groups had the almost the same variance. Homoskedasticity is present.
+
+```
+
+```{r}
+# Durbin-Watson Test - Autocorrelation
+
+dwtest(model_cat)
+
+resid_tibble_cat <- tibble(fitted = fitted(model_cat), 
+                           residual = residuals(model_cat))
+
+ggplot(resid_tibble_cat,
+       aes(x = fitted, y = residual)) +
+  geom_point() +
+  labs(title = "Residuals Distribution - Numerical Variables")
+
+# Interpretation: p-value < 0.05. Autocorrelation does not exist.
+```
+
+
+## Combined Variables
+
+### Model
+```{r}
+model_com <- lm(co2_emissions_g_km ~ engine_size_l + fuel_type,
+                data = co2_data)
+
+summary(model_com)
+
+plot(model_com)
+
+vif(model_com) # no multicollinearity
+
+hist(model_com$residuals)
+```
+Interpretation:
+Baseline fuel_type - Diesel
+
+Intercept = 141.67. This is the expected co2_emissions_g_km for the baseline (Diesel and 0 engine_size_l).
+
+Residual standard error = 30.42. So the "typical" difference between the predicted value and the actual value is on average 30.42 g per km. 
+
+Adjusted R-squared is 0.73. So 73% of the differences in co2_emission_g_km can be explained by fuel_type and engine_size_l.
+
+**Engine Size Coefficients**
+The coefficient for engine_size_l is 36.94. This means that for every litre increase in engine size, the co2 emission increase by 36.94 g/km.  Std error for engine_size_l is 0.29, meaning that if we were to re-ran the regression model with random sample, the coefficient would be between 36.65 and 37.23.
+
+t-value and p-value are above 2 and below 0.05. This means that the effects are real and unlikely due to random noise. 
+
+**Fuel Type Coefficients**
+The coefficient for fuel_typeX (regular gasoline) is -10.49. This means that co2 emission is 10.49 lower on cars with regular gasoline, controlling for engine size. Std error is 2.57, meaning that if we were to re-ran the regression model with random sample, the coefficient would be between -13.06 and -7.92.
+
+t-value and p-value for all fuel types except for fuel_typeZ (premium gasoline) are less than -2 and below 0.05. This means that the effects are real and unlikely due to random noise. 
+
+
+### Residuals diagnostics for combined model
+```{r}
+#Shapiro Test - Distribution of Residual Curve
+
+set.seed(123)
+resid_sample_com <- sample(model_com$residuals, 5000)
+shapiro.test(resid_sample_com) # The max observations for shapiro test is 5000. Our regression model is made from over 6000 observations
+
+ggplot(tibble(residuals = resid_sample_com), aes(x = residuals)) +
+  geom_histogram() +
+  labs(title = "Histogram of Sampled Residual", x = "Residuals", y = "Count")
+  
+# Interpretation: p-value is < 0.05. This means that the residual distribution is skewed (the dataset has some extremely low or high co2_emission_g_km). The visualisation of the residuals shows that the distribution is almost a normal one.
+```
+
+
+```{r}
+# Goldfeld-Quant Test - Heteroskedasticity/ Homoskedasticity
+
+gqtest(model_com)
+
+# Interpretation: GQ = 0.99 This means that the variance in the second group is about 99% smaller of the variance in the first group. The p-value is > 0.05. This means that the difference in variance is NOT unusual and tiny, meaning the two groups had the almost the same variance. Homoskedasticity is present.
+```
+
+```{r}
+# Durbin-Watson Test - Autocorrelation
+
+dwtest(model_com)
+
+resid_tibble_com <- tibble(fitted = fitted(model_com), 
+                       residual = residuals(model_com))
+
+ggplot(resid_tibble_com,
+       aes(x = fitted, y = residual)) +
+  geom_point()
+
+# Interpretation: p-value < 0.05. Autocorrelation does not exist.
+```
+# In conclusion, and based on the models we have, our combined model is the best firt our research questions.
+
+
+
+
+
+
